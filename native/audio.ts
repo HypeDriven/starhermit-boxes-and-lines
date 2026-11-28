@@ -47,8 +47,6 @@ export function loadSfx(): void {
   for (const name of new Set(Object.values(SAMPLES))) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => console.warn(`sfx ${name}: ${String(e)}`));
   }
-  renderRoom().then((c) => { roomTone = c; }, (e: unknown) => console.warn(`beds: ${String(e)}`));
-  Promise.all(PAD_STEPS.map((_, i) => renderPad(i))).then((list) => { pads = list; }, (e: unknown) => console.warn(`beds: ${String(e)}`));
 }
 export function setOnCaption(cb: (key: string) => void): void { onCaption = cb; }
 export function setAvRng(rng: { next(): number } | null): void { avRng = rng; }
@@ -122,7 +120,18 @@ export function setPaused(on: boolean): void {
 
 /** Each frame once the mixer runs and the renders are done: the room tone,
  * then the pad's next swell every 2.56 s of mixer time. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    renderRoom().then((c) => { roomTone = c; }, (e: unknown) => console.warn(`beds: ${String(e)}`));
+    Promise.all(PAD_STEPS.map((_, i) => renderPad(i))).then((list) => { pads = list; }, (e: unknown) => console.warn(`beds: ${String(e)}`));
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running" || !started) return; // starting the beds still waits for the mixer
   if (!roomTone || !pads.length) return;
   try {
