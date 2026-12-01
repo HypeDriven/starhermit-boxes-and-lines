@@ -48,8 +48,8 @@ export function usedKeys() {
   const Store = require('../js/store.js');
   Store.ACHIEVEMENTS.forEach((a) => { add(a.name); add(a.desc); });
   for (const m of read('js/rules.js').matchAll(/label: '((?:[^'\\]|\\.)*)'/g)) add(m[1]);
-  // Not text: game names, glyphs, ids and style classes the patterns catch.
-  for (const k of [...keys]) if (k === 'Boxes & Lines' || k.startsWith('starhermit.') || !/[a-z]{2}/.test(k) || /^[a-z0-9-]+$/.test(k) && !/^(easy|medium|hard|select|undo|hint|paused|chain!|platform|timed|locked)$/.test(k) || /^\$|^#|\.(js|ts|webp|json|opus)$|^rgba\(|^starhermit:|^\w+:\w/.test(k)) keys.delete(k);
+  // Not text: game names, glyphs, ids, locale tags and style classes the patterns catch.
+  for (const k of [...keys]) if (k === 'Boxes & Lines' || /^[a-z]{2,3}-(?:[A-Z]{2}|\d{3})$/.test(k) || k.startsWith('starhermit.') || !/[a-z]{2}/.test(k) || /^[a-z0-9-]+$/.test(k) && !/^(easy|medium|hard|select|undo|hint|paused|chain!|platform|timed|locked)$/.test(k) || /^\$|^#|\.(js|ts|webp|json|opus)$|^rgba\(|^starhermit:|^\w+:\w/.test(k)) keys.delete(k);
   return [...keys].sort();
 }
 
