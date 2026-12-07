@@ -21,8 +21,23 @@
     { name: 'Third',  icon: '■', shape: 'square',   color: 0xe8b23f, colorHC: 0xf5d90a, css: '#e8b23f' },
     { name: 'Fourth', icon: '◆', shape: 'diamond',  color: 0x5fbf77, colorHC: 0x17a398, css: '#5fbf77' }
   ];
-  var AI_NAMES = { easy: 'Pip', medium: 'Margot', hard: 'Vega' };
+  var AI_NAMES = {
+    easy: 'Pip', rookie: 'Milo', learner: 'Nell', steady: 'Inez', sharp: 'Otto',
+    medium: 'Margot', careful: 'Mira', hard: 'Vega', trap: 'Quinn', sacrifice: 'Sol'
+  };
   var AI_LEVELS = ['easy', 'medium', 'hard'];
+  var PRACTICE_AI = [
+    { id: 'easy', label: 'Random lines' },
+    { id: 'rookie', label: 'Spots a few chances' },
+    { id: 'learner', label: 'Sometimes plays safe' },
+    { id: 'steady', label: 'Often plays safe' },
+    { id: 'sharp', label: 'Rarely misses a box' },
+    { id: 'medium', label: 'Takes every free box' },
+    { id: 'careful', label: 'Keeps lines open' },
+    { id: 'hard', label: 'Counts chains' },
+    { id: 'trap', label: 'Avoids traps' },
+    { id: 'sacrifice', label: 'Sacrifices two to keep control' }
+  ];
 
   function aiPlayer(level, slot) {
     return { name: AI_NAMES[level] + (slot > 1 ? ' ' + slot : ''), type: 'ai', ai: level };
@@ -145,7 +160,18 @@
       players: [{ name: 'You', type: 'human' }, aiPlayer('hard')],
       par: { timeSec: 300 },
       goalText: 'Beat Vega at her own game. No hints.',
-      mechanics: { undo: false, hint: false }, ranked: true, theme: 'midnight' }
+      mechanics: { undo: false, hint: false }, ranked: true, theme: 'midnight' },
+    { id: 'c-gold-corners', name: 'Golden Corners', seed: 9110, rows: 3, cols: 3,
+      players: [{ name: 'You', type: 'human' }, aiPlayer('easy')],
+      goldBoxes: [[0, 0], [0, 2], [2, 0], [2, 2]], prefill: 7,
+      goalText: 'Claim the most points. Gold boxes are worth 2.',
+      mechanics: { undo: false, hint: true }, ranked: true, theme: 'graphite' },
+    { id: 'c-gold-race', name: 'Golden Race', seed: 9108, rows: 4, cols: 5,
+      players: [{ name: 'You', type: 'human' }, aiPlayer('hard')],
+      goldBoxes: [[0, 1], [1, 3], [2, 1], [3, 3]], prefill: 11,
+      goal: { type: 'first-to', target: 12 },
+      goalText: 'Reach 12 points first. Gold boxes are worth 2.',
+      mechanics: { undo: false, hint: true }, ranked: true, theme: 'blueprint' }
   ].map(function (c) {
     c.version = CONTENT_VERSION; c.kind = 'challenge';
     return c;
@@ -158,7 +184,11 @@
     { id: 'p-study', name: 'Study', seed: 0, rows: 4, cols: 4,
       par: { timeSec: 300 }, mechanics: { undo: true, hint: true }, theme: 'kraft' },
     { id: 'p-master', name: 'Master Sheet', seed: 0, rows: 6, cols: 6,
-      par: { timeSec: 600 }, mechanics: { undo: true, hint: true }, theme: 'blueprint' }
+      par: { timeSec: 600 }, mechanics: { undo: true, hint: true }, theme: 'blueprint' },
+    { id: 'p-wide', name: 'Wide Sheet', seed: 0, rows: 8, cols: 10,
+      par: { timeSec: 1050 }, mechanics: { undo: true, hint: true }, theme: 'graphite' },
+    { id: 'p-grand', name: 'Grand Sheet', seed: 0, rows: 12, cols: 16,
+      par: { timeSec: 1800 }, mechanics: { undo: true, hint: true }, theme: 'kraft' }
   ].map(function (p) { p.version = CONTENT_VERSION; p.kind = 'practice'; return p; });
 
   // Practice configs are built on demand (selectable difficulty, fresh seed).
@@ -261,6 +291,7 @@
     PLAYER_STYLES: PLAYER_STYLES,
     AI_NAMES: AI_NAMES,
     AI_LEVELS: AI_LEVELS,
+    PRACTICE_AI: PRACTICE_AI,
     THEMES: THEMES,
     JOURNEY: JOURNEY,
     CHALLENGES: CHALLENGES,

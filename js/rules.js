@@ -68,6 +68,16 @@
 
   function isHole(state, r, c) { return !!state.holes[holeKey(r, c)]; }
 
+  function isGolden(state, r, c) {
+    return !!state.cfg.goldBoxes && state.cfg.goldBoxes.some(function (cell) { return cell[0] === r && cell[1] === c; });
+  }
+
+  function boxValue(state, r, c) { return isGolden(state, r, c) ? 2 : 1; }
+
+  function claimPoints(state, cells) {
+    return cells.reduce(function (total, cell) { return total + boxValue(state, cell[0], cell[1]); }, 0);
+  }
+
   function edgeValue(state, dir, r, c) {
     return dir === 'h' ? state.he[r][c] : state.ve[r][c];
   }
@@ -77,6 +87,19 @@
     if (dir === 'h') return r >= 0 && r <= state.rows && c >= 0 && c < state.cols;
     if (dir === 'v') return r >= 0 && r < state.rows && c >= 0 && c <= state.cols;
     return false;
+  }
+
+  function edgeNumber(rows, cols, edge) {
+    return edge.dir === 'h' ? edge.r * cols + edge.c
+      : (rows + 1) * cols + edge.r * (cols + 1) + edge.c;
+  }
+
+  function edgeFromNumber(rows, cols, value) {
+    var horizontal = (rows + 1) * cols;
+    if (!Number.isInteger(value) || value < 0 || value >= horizontal + rows * (cols + 1)) return null;
+    if (value < horizontal) return { dir: 'h', r: Math.floor(value / cols), c: value % cols };
+    value -= horizontal;
+    return { dir: 'v', r: Math.floor(value / (cols + 1)), c: value % (cols + 1) };
   }
 
   // Boxes touching an edge: list of [r, c].
@@ -111,7 +134,7 @@
 
   // cfg: { id, version, kind, name, seed, rows, cols,
   //        players: [{name, type:'human'|'ai', ai:'easy'|'medium'|'hard'}],
-  //        startPlayer, holes: [[r,c]], prefill (count of neutral edges),
+  //        startPlayer, holes: [[r,c]], goldBoxes: [[r,c]], prefill (neutral edges),
   //        goal: {type:'first-to', target} | null,
   //        timeLimitSec, par: {timeSec} | null,
   //        mechanics: {undo, hint}, ranked, theme, intro }
@@ -124,6 +147,18 @@
       [{ name: 'You', type: 'human' }, { name: 'Rival', type: 'ai', ai: 'medium' }];
     c.startPlayer = c.startPlayer || 0;
     c.holes = c.holes || [];
+    if (Array.isArray(c.goldBoxes)) {
+      var seen = new Set();
+      var blocked = new Set(c.holes.map(function (cell) { return holeKey(cell[0], cell[1]); }));
+      c.goldBoxes = c.goldBoxes.filter(function (cell) {
+        if (!Array.isArray(cell) || !Number.isInteger(cell[0]) || !Number.isInteger(cell[1])) return false;
+        var r = cell[0], col = cell[1], key = holeKey(r, col);
+        if (r < 0 || r >= c.rows || col < 0 || col >= c.cols || seen.has(key) || blocked.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+    if (!Array.isArray(c.goldBoxes) || c.goldBoxes.length === 0) delete c.goldBoxes;
     c.prefill = c.prefill || 0;
     c.goal = c.goal || null;
     c.timeLimitSec = c.timeLimitSec || 0;
@@ -155,7 +190,7 @@
       }
     });
     var players = cfg.players.map(function (p) {
-      return { name: String(p.name || 'Player'), type: p.type === 'ai' ? 'ai' : 'human', ai: p.ai || 'medium' };
+      return { name: String(p.name || 'Player'), type: p.type === 'ai' || p.type === 'remote' ? p.type : 'human', ai: p.ai || 'medium' };
     });
     var state = {
       v: STATE_VERSION,
@@ -189,6 +224,16 @@
       placed++;
     }
     state.rng = rng.state;
+    if (Array.isArray(cfg.opening) && cfg.opening.length) {
+      cfg.opening.forEach(function (number) {
+        var edge = edgeFromNumber(cfg.rows, cfg.cols, number);
+        if (!edge || !applyCommand(state, Object.assign({ type: 'draw' }, edge)).ok) throw new Error('Invalid starting sheet');
+      });
+      if (state.over) throw new Error('Starting sheet is finished');
+      state.turn = 0;
+      state.moves = players.map(function () { return 0; });
+      state.events = [];
+    }
     return state;
   }
 
@@ -280,9 +325,12 @@
 
     pv.claims.forEach(function (b) {
       state.cells[b[0]][b[1]] = p;
-      state.scores[p]++;
+      var points = boxValue(state, b[0], b[1]);
+      state.scores[p] += points;
       state.boxesLeft--;
-      state.events.push({ type: 'box', r: b[0], c: b[1], player: p, total: state.scores[p] });
+      var boxEvent = { type: 'box', r: b[0], c: b[1], player: p, total: state.scores[p] };
+      if (points > 1) boxEvent.points = points;
+      state.events.push(boxEvent);
     });
 
     if (pv.claims.length === 0) {
@@ -315,9 +363,34 @@
     return { claims: claims, gives: gives };
   }
 
+  function applyRoomCommand(state, forfeited, cmd) {
+    if (state.over || !cmd || !Number.isInteger(cmd.player) || cmd.player < 0 ||
+        cmd.player >= state.players.length || forfeited.includes(cmd.player)) return { ok: false };
+    var result;
+    if (cmd.type === 'forfeit') {
+      forfeited.push(cmd.player);
+      state.events = [];
+      state.turn++;
+      if (forfeited.length + 1 === state.players.length) endGame(state, cmd.reason);
+      result = { ok: true, events: state.events };
+    } else {
+      result = applyCommand(state, cmd);
+      if (!result.ok) return result;
+    }
+    if (state.over) {
+      var eligible = state.scores.map(function (score, i) { return forfeited.includes(i) ? -1 : score; });
+      var best = Math.max.apply(null, eligible);
+      state.winner = eligible.indexOf(best) === eligible.lastIndexOf(best) ? eligible.indexOf(best) : -1;
+      state.events[state.events.length - 1].winner = state.winner;
+    } else {
+      while (forfeited.includes(state.current)) state.current = (state.current + 1) % state.players.length;
+    }
+    return result;
+  }
+
   // ---------- AI (deterministic; uses the rules random stream) ----------
 
-  // Estimated boxes the opponent could chain together after we draw `edge`.
+  // Estimated points the opponent could chain together after we draw `edge`.
   function chainOffer(state, edge) {
     var extra = edge;
     var visited = {}, total = 0;
@@ -330,7 +403,7 @@
       var b = stack.pop(), key = holeKey(b[0], b[1]);
       if (visited[key]) continue;
       visited[key] = true;
-      total++;
+      total += boxValue(state, b[0], b[1]);
       // Walk through every side of b that is still undrawn (after extra):
       // the box across it joins the chain when it has ≥2 sides drawn.
       var sides = [
@@ -351,34 +424,75 @@
     return total;
   }
 
-  // Pick an edge for the current player. difficulty: easy | medium | hard.
+  var TRAINING = { rookie: 0.2, learner: 0.4, steady: 0.6, sharp: 0.8 };
+
+  function controlledOffer(state, risky, takers) {
+    // A hard-hearted handout is only useful once no safe moves remain.
+    // Leave exactly two boxes in the current chain and make the opponent
+    // open a different chain after taking them.
+    if (state.boxesLeft < 5) return null;
+    var ready = new Set();
+    takers.forEach(function (taker) { taker.claims.forEach(function (box) { ready.add(holeKey(box[0], box[1])); }); });
+    if (ready.size !== 1) return null;
+    var top = takers[0].claims[0];
+    return risky.find(function (edge) {
+      var boxes = boxesOfEdge(state, edge.dir, edge.r, edge.c).filter(function (cell) { return openBox(state, cell[0], cell[1]); });
+      if (boxes.length !== 1) return false;
+      var end = boxes[0];
+      if (boxEdgeCount(state, end[0], end[1]) !== 2 || Math.abs(end[0] - top[0]) + Math.abs(end[1] - top[1]) !== 1) return false;
+      var join = end[0] === top[0] ? { dir: 'v', r: end[0], c: Math.max(end[1], top[1]) }
+        : { dir: 'h', r: Math.max(end[0], top[0]), c: end[1] };
+      return edgeValue(state, join.dir, join.r, join.c) === 0 &&
+        claimPoints(state, [top, end]) === 2 &&
+        risky.every(function (other) { return other === edge || chainOffer(state, other) >= 3; });
+    }) || null;
+  }
+
+  function exposure(state, edge) {
+    return boxesOfEdge(state, edge.dir, edge.r, edge.c).reduce(function (total, cell) {
+      return total + (openBox(state, cell[0], cell[1]) ? boxEdgeCount(state, cell[0], cell[1]) : 0);
+    }, 0);
+  }
+
+  // Pick an edge using the chosen practice or authored opponent policy.
   function aiMove(state, difficulty) {
     var legal = legalActions(state);
     if (!legal.length) return null;
     var rng = RNG.create(state.rng);
     var pick = null;
 
-    if (difficulty === 'easy') {
+    var training = TRAINING[difficulty];
+    if (difficulty === 'easy' || (training && rng.next() >= training)) {
       pick = legal[rng.int(legal.length)];
     } else {
       var takers = [], safe = [], risky = [];
       legal.forEach(function (e) {
         var pv = previewDraw(state, e.dir, e.r, e.c);
-        if (pv.claims.length) takers.push({ e: e, n: pv.claims.length });
+        if (pv.claims.length) takers.push({ e: e, n: claimPoints(state, pv.claims), claims: pv.claims });
         else if (!pv.gives) safe.push(e);
         else risky.push(e);
       });
+      if (difficulty === 'sacrifice' && !safe.length && takers.length) pick = controlledOffer(state, risky, takers);
+      if (pick) {
+        state.rng = rng.state;
+        return pick;
+      }
       if (takers.length) {
         var bestN = Math.max.apply(null, takers.map(function (t) { return t.n; }));
         var bestT = takers.filter(function (t) { return t.n === bestN; });
         pick = bestT[rng.int(bestT.length)].e;
       } else if (safe.length) {
+        if (difficulty === 'careful' || difficulty === 'trap' || difficulty === 'sacrifice') {
+          var least = Math.min.apply(null, safe.map(function (e) { return exposure(state, e); }));
+          safe = safe.filter(function (e) { return exposure(state, e) === least; });
+        }
         pick = safe[rng.int(safe.length)];
-      } else if (difficulty === 'hard') {
+      } else if (difficulty === 'hard' || difficulty === 'trap' || difficulty === 'sacrifice') {
         // Forced to offer: open the smallest chain.
         var bestOffer = Infinity, bests = [];
         risky.forEach(function (e) {
-          var offer = chainOffer(state, e);
+          var profile = difficulty === 'hard' ? 0 : 0.1 * exposure(state, e);
+          var offer = chainOffer(state, e) + profile;
           if (offer < bestOffer) { bestOffer = offer; bests = [e]; }
           else if (offer === bestOffer) bests.push(e);
         });
@@ -413,15 +527,19 @@
   }
 
   // Integer score breakdown for results screens and leaderboards.
-  // boxPoints: 100 per claimed box; win/margin/time/clean bonuses on top.
+  // 100 per sheet point, with win, margin and time bonuses.
   function scoreBreakdown(state, playerIdx, elapsedMs) {
-    var boxes = state.scores[playerIdx];
+    var points = state.scores[playerIdx];
+    var weighted = !!state.cfg.goldBoxes;
+    var boxes = weighted ? state.cells.reduce(function (count, row) {
+      return count + row.filter(function (owner) { return owner === playerIdx; }).length;
+    }, 0) : points;
     var best = Math.max.apply(null, state.scores);
     var won = state.over && state.winner === playerIdx;
-    var margin = boxes - Math.max.apply(null, state.scores.filter(function (_, i) { return i !== playerIdx; }).concat([0]));
+    var margin = points - Math.max.apply(null, state.scores.filter(function (_, i) { return i !== playerIdx; }).concat([0]));
     var parMs = state.cfg.par && state.cfg.par.timeSec ? state.cfg.par.timeSec * 1000 : 0;
     var components = [
-      { key: 'boxes', label: 'Boxes claimed', points: boxes * 100 },
+      { key: 'boxes', label: weighted ? 'Points from boxes' : 'Boxes claimed', points: points * 100 },
       { key: 'win', label: 'Victory', points: won ? 500 : 0 },
       { key: 'margin', label: 'Winning margin', points: won ? Math.max(0, margin) * 25 : 0 },
       { key: 'time', label: 'Under par time', points: won && parMs && elapsedMs < parMs ? Math.floor((parMs - elapsedMs) / 1000) * 5 : 0 }
@@ -443,6 +561,7 @@
   return {
     STATE_VERSION: STATE_VERSION,
     TERMINAL: TERMINAL,
+    applyRoomCommand: applyRoomCommand,
     INVALID: INVALID,
     createGame: createGame,
     normalizeCfg: normalizeCfg,
@@ -458,7 +577,11 @@
     boxesOfEdge: boxesOfEdge,
     boxEdgeCount: boxEdgeCount,
     edgeValue: edgeValue,
+    edgeNumber: edgeNumber,
+    edgeFromNumber: edgeFromNumber,
     isHole: isHole,
+    isGolden: isGolden,
+    claimPoints: claimPoints,
     serialize: serialize,
     deserialize: deserialize,
     clone: clone,

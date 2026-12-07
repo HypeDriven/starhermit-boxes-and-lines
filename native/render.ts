@@ -58,6 +58,7 @@ function mulberry32(seed: number): () => number {
 const easeOutCubic = (t: number): number => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t: number): number => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
 const hex = (n: number): string => "#" + (n >>> 0).toString(16).padStart(6, "0");
 
 // ---------------------------------------------------------------- state
@@ -65,7 +66,7 @@ let palette: Palette = { desk: 0x6e4a2e, deskDark: 0x503523, paper: 0xf2ead8, gr
 let playerColors = [0x3f8efc, 0xef5d4e, 0xe8b23f, 0x5fbf77];
 let reducedMotion = false;
 let look: Look | null = null;
-let BUD: Budget = { material: "standard", texture: 512, paperCell: 48, dotSegments: 12, particles: 90, dust: 24 };
+let BUD: Budget = { material: "standard", texture: 512, paperCell: 48, maxTextureSize: 512, dotSegments: 12, particles: 90, dust: 24 };
 let built = false;
 const rand = mulberry32(0xb0e5 ^ 0x51eed);
 
@@ -301,7 +302,8 @@ function buildEnv(rows: number, cols: number): void {
   desk.position.y = -0.14;
   desk.receiveShadow = true;
   envGroup.add(desk);
-  const paperTex = paperTexture(rows, cols, BUD.paperCell);
+  const paperCell = Math.min(BUD.paperCell, Math.floor(BUD.maxTextureSize / (Math.max(rows, cols) + 1)));
+  const paperTex = paperTexture(rows, cols, paperCell);
   envTextures.push(paperTex);
   const paperMat = litMat({ map: paperTex, roughness: 0.95 });
   if (detailed && paperMat instanceof MeshStandardMaterial) {
@@ -340,6 +342,29 @@ let dotGeo = new CylinderGeometry(0.055, 0.065, 0.09, 12);
 let dotSegs = 12;
 const flapGeo = new BoxGeometry(1.0, PAPER_THICK, 0.5);
 const floorGeo = new BoxGeometry(1.0, PAPER_THICK, 1.0);
+const goldGeo = new PlaneGeometry(0.4, 0.32);
+let goldMaterial: MeshBasicMaterial | undefined;
+function goldBadge(): Mesh {
+  if (!goldMaterial) {
+    const canvas = new OffscreenCanvas(80, 64);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#73480b";
+    ctx.fillRect(2, 2, 76, 60);
+    ctx.fillStyle = "#ffe29a";
+    ctx.fillRect(6, 6, 68, 52);
+    ctx.fillStyle = "#402504";
+    ctx.font = "bold 42px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("2", 40, 33);
+    const texture = new CanvasTexture(canvas);
+    texture.colorSpace = SRGBColorSpace;
+    goldMaterial = new MeshBasicMaterial({ map: texture, transparent: true });
+  }
+  const mark = new Mesh(goldGeo, goldMaterial);
+  mark.rotation.x = -PI / 2;
+  return mark;
+}
 const S = 0.16;
 const stampGeos = [
   new CircleGeometry(S, 24),
@@ -398,7 +423,7 @@ function setFoldPose(f: Fold, t: number): void {
 }
 
 /** A new sheet: every board mesh is rebuilt. */
-export function setBoard(rows: number, cols: number, holes: Record<string, boolean>): void {
+export function setBoard(rows: number, cols: number, holes: Record<string, boolean>, goldBoxes: [number, number][] = []): void {
   if (!built) setup();
   if (!mats) buildMaterials();
   clearGroup(edgeGroup);
@@ -437,6 +462,10 @@ export function setBoard(rows: number, cols: number, holes: Record<string, boole
         hm.movable = false;
         cellGroup.add(hm);
         v.holeMesh = hm;
+      } else if (goldBoxes.some(([row, col]) => row === r && col === c)) {
+        const gold = goldBadge();
+        gold.position.set(dotX(c) + 0.5, 0.09, dotZ(r) + 0.24);
+        cellGroup.add(gold);
       }
       cellViews[r]!.push(v);
     }
@@ -472,7 +501,7 @@ let lastState: State | null = null;
 export function syncState(st: State): void {
   if (!built) setup();
   lastState = st;
-  if (st.rows !== boardRows || st.cols !== boardCols || !heViews.length) setBoard(st.rows, st.cols, st.holes);
+  if (st.rows !== boardRows || st.cols !== boardCols || !heViews.length) setBoard(st.rows, st.cols, st.holes, st.cfg?.goldBoxes);
   for (let r = 0; r <= st.rows; r++) for (let c = 0; c < st.cols; c++) applyEdge(heViews[r]![c]!, st.he[r]![c]!);
   for (let r = 0; r < st.rows; r++) for (let c = 0; c <= st.cols; c++) applyEdge(veViews[r]![c]!, st.ve[r]![c]!);
   for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) applyCell(cellViews[r]![c]!, r, c, st.cells[r]![c]!);
@@ -742,6 +771,11 @@ const camTarget = new Vector3();
 let camAnim: { fromPos: Vector3; fromTgt: Vector3; toPos: Vector3; toTgt: Vector3; t: number; dur: number } | null = null;
 let driftT = 0;
 const orbit = { x: 0, y: 0 };
+const pan = { x: 0, z: 0 };
+let zoom = 1;
+export const maximumZoom = 4;
+export const isLargeSheet = (): boolean => boardRows > 7 || boardCols > 7;
+export const zoomValue = (): number => zoom;
 const pf = { x: 0, y: 0, w: 16, h: 9, W: 16, H: 9 };
 let pfKey = "";
 /** The playfield (where the browser build's canvas sat) in the window W × H, logical pixels. */
@@ -759,21 +793,72 @@ function authoredPose(pos: Vector3, tgt: Vector3): void {
   // The sheet fills most of the playfield at any aspect; steeper on narrow ones.
   const aspect = Math.max(0.5, pf.w / pf.h);
   const vSpan = Math.max(boardRows * 1.4, (boardCols * 1.3) / aspect, 2.4);
-  const dist = vSpan / (2 * Math.tan((FOV * PI / 180) / 2));
-  pos.set(0, dist * (aspect < 1 ? 0.95 : 0.8), dist);
-  tgt.set(0, 0, Math.min(0.4, Math.max(boardRows, boardCols) * 0.04));
+  const dist = vSpan / (2 * Math.tan((FOV * PI / 180) / 2)) / (zoom * (isLargeSheet() ? 1.28 : 1));
+  pos.set(pan.x, dist * (aspect < 1 ? 0.95 : 0.8), dist + pan.z);
+  tgt.set(pan.x, 0, Math.min(0.4, Math.max(boardRows, boardCols) * 0.04) + pan.z);
 }
 function applyPose(pos: Vector3, tgt: Vector3): void {
   camera.position.copy(pos);
   camTarget.copy(tgt);
   camera.lookAt(camTarget);
+  const diameter = Math.max(boardRows, boardCols);
+  const distance = pos.distanceTo(tgt);
+  const far = isLargeSheet() ? Math.max(80, Math.ceil(distance + diameter * 3)) : 80;
+  if (camera.far !== far) {
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }
+  if (scene.fog instanceof Fog) {
+    scene.fog.near = isLargeSheet() ? distance + diameter * 0.7 : 14;
+    scene.fog.far = isLargeSheet() ? distance + diameter * 1.8 : 34;
+  }
 }
 const _p = new Vector3(), _t = new Vector3();
 function fitCamera(): void { authoredPose(_p, _t); _p.x += orbit.x; _p.z += orbit.y; applyPose(_p, _t); }
 export function resetCamera(): void {
-  authoredPose(_p, _t);
+  zoom = 1;
+  pan.x = pan.z = 0;
   orbit.x = orbit.y = 0;
+  if (isLargeSheet()) {
+    camAnim = null;
+    fitCamera();
+    return;
+  }
+  authoredPose(_p, _t);
   camAnim = { fromPos: camera.position.clone(), fromTgt: camTarget.clone(), toPos: _p.clone(), toTgt: _t.clone(), t: 0, dur: reducedMotion ? 0.15 : RESET_EASE };
+}
+function fitPan(): void {
+  const travel = 1 - 1 / zoom;
+  const maxX = boardCols * 0.62 * travel, maxZ = boardRows * 0.67 * travel;
+  pan.x = clamp(pan.x, -maxX, maxX);
+  pan.z = clamp(pan.z, -maxZ, maxZ);
+  camAnim = null;
+  fitCamera();
+}
+export function zoomSheet(factor: number): void {
+  if (!isLargeSheet()) return;
+  zoom = clamp(zoom * factor, 1, maximumZoom);
+  fitPan();
+}
+export function panSheet(dx: number, dy: number): void {
+  if (!isLargeSheet() || zoom <= 1) return;
+  const factor = (boardCols / pf.w) / zoom;
+  pan.x -= dx * factor;
+  pan.z -= dy * factor * 1.6;
+  fitPan();
+}
+export function inPlayfield(x: number, y: number): boolean {
+  return x >= pf.x && y >= pf.y && x < pf.x + pf.w && y < pf.y + pf.h;
+}
+export function revealEdge(e: Edge): void {
+  if (!isLargeSheet() || zoom <= 1) return;
+  const point = edgePos(e.dir, e.r, e.c, new Vector3());
+  const at = point.clone().project(camera);
+  const x = (at.x + 1) * pf.W / 2, y = (1 - at.y) * pf.H / 2;
+  if (inPlayfield(x, y)) return;
+  pan.x = point.x;
+  pan.z = point.z;
+  fitPan();
 }
 function startCamRise(): void {
   camAnim = { fromPos: camera.position.clone(), fromTgt: camTarget.clone(), toPos: camera.position.clone().add(new Vector3(0, 1.6, 1.2)), toTgt: camTarget.clone(), t: 0, dur: 2.2 };
@@ -795,7 +880,7 @@ function stepCamera(dt: number): void {
     if (camAnim.t >= camAnim.dur) camAnim = null;
     return;
   }
-  if (reducedMotion) return;
+  if (reducedMotion || isLargeSheet()) return;
   driftT += dt;
   authoredPose(_p, _t);
   _p.x += Math.sin(driftT * PI * 2 / CAM_DRIFT_PERIOD) * CAM_DRIFT_AMP + orbit.x;
@@ -806,15 +891,29 @@ function stepCamera(dt: number): void {
 
 // ---------------------------------------------------------------- picking
 const ray = new Raycaster();
-/** The edge under a window pixel (the hit strips: 1 long, 0.32 wide), or null. */
-export function pick(x: number, y: number): Edge | null {
-  if (!boardRows) return null;
+function sheetPoint(x: number, y: number): { u: number; v: number } | null {
+  if (!boardRows || (isLargeSheet() && !inPlayfield(x, y))) return null;
   ray.setFromCamera(pointerToNdc(x, y), camera);
   const o = ray.ray.origin, d = ray.ray.direction;
   if (Math.abs(d.y) < 1e-6) return null;
   const t = (EDGE_H / 2 - o.y) / d.y;
   if (t <= 0) return null;
-  const u = o.x + d.x * t + boardCols / 2, v = o.z + d.z * t + boardRows / 2;
+  return { u: o.x + d.x * t + boardCols / 2, v: o.z + d.z * t + boardRows / 2 };
+}
+/** The dot nearest a touch on the sheet, within a quarter grid interval. */
+export function pickDot(x: number, y: number): { r: number; c: number } | null {
+  const point = sheetPoint(x, y);
+  if (!point) return null;
+  const { u, v } = point;
+  const r = Math.round(v), c = Math.round(u);
+  return r >= 0 && r <= boardRows && c >= 0 && c <= boardCols && Math.hypot(u - c, v - r) <= 0.26
+    ? { r, c } : null;
+}
+/** The edge under a window pixel (the hit strips: 1 long, 0.32 wide), or null. */
+export function pick(x: number, y: number): Edge | null {
+  const point = sheetPoint(x, y);
+  if (!point) return null;
+  const { u, v } = point;
   let best: Edge | null = null, bestD = HIT_W / 2;
   const hr = Math.round(v), hc = Math.floor(u);
   if (hr >= 0 && hr <= boardRows && hc >= 0 && hc < boardCols && Math.abs(v - hr) <= bestD) { bestD = Math.abs(v - hr); best = { dir: "h", r: hr, c: hc }; }
@@ -838,7 +937,8 @@ export function applyLook(next: Look): void {
   key.castShadow = shadows;
   // Since minor 23 the engine keeps the game's mapSize whatever the level, so the level's size is set here.
   if (shadows) key.shadow.mapSize = next.shadows;
-  key.shadow.radius = next.shadows >= 4096 ? 3 : 2;
+  key.shadow.radius = next.shadows >= 2048 ? 1.5 : 2;
+  key.shadow.penumbra = next.shadows >= 2048 ? { angle: 2.0, maxRadius: 0.25 } : null;
   if (next.reflections) {
     if (!envTex) {
       try { const envRoom = new RoomEnvironment(renderer); envRoom.position.y = 0; /* the page's three (pre-r183) builds the room at the origin */ envTex = new PMREMGenerator(renderer).fromScene(envRoom, 0.04).texture; }
@@ -873,7 +973,7 @@ export function applyLook(next: Look): void {
   } : null;
   renderer.antialias = next.antialias;
   renderer.motionBlur = next.bloom !== null ? { intensity: 0.25, samples: 8, maxPixels: 16, targetFps: 60, camera: false } : null;
-  const k = [next.detailed, next.bloom !== null, BUD.material, BUD.texture, BUD.paperCell, BUD.dotSegments].join("|");
+  const k = [next.detailed, next.bloom !== null, BUD.material, BUD.texture, BUD.paperCell, BUD.maxTextureSize, BUD.dotSegments].join("|");
   if (k !== builtKey) {
     builtKey = k;
     buildMaterials();

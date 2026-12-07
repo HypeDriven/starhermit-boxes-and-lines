@@ -1,0 +1,55 @@
+# Finish a small sheet, inspect forward and backward replay, and reopen it from the library.
+until 300 Daily Sheet
+frames 30
+save title
+key Enter 2
+until 200 Your turn
+frames 60
+save sheet
+key Home 2
+frames 3
+key Enter 2
+frames 46
+key Home 2
+frames 3
+key Enter 2
+frames 46
+save drawing
+key Home 2
+frames 3
+key Enter 2
+frames 46
+key Home 2
+frames 3
+key Enter 2
+frames 46
+key Home 2
+frames 3
+key Enter 2
+frames 46
+key Home 2
+frames 3
+key Enter 2
+frames 46
+key Home 2
+frames 3
+key Enter 2
+frames 148
+until 900 Total
+frames 10
+expect Defeat
+expect Score breakdown
+click Watch replay
+until 180 Line 0 of 17
+click Next line
+until 180 Line 1 of 17
+expect horizontal edge row 1 column 1, drawn by You
+click Previous line
+until 180 Line 0 of 17
+click Replays
+until 180 First Lines
+click First Lines
+until 180 Line 0 of 17
+key End 2
+until 200 Line 17 of 17
+save replay-end

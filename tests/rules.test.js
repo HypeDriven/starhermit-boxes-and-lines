@@ -3,6 +3,7 @@
 var H = require('./helpers.js');
 var Rules = require('../js/rules.js');
 var RNG = require('../js/rng.js');
+var Content = require('../js/content.js');
 var test = H.test, eq = H.eq, ok = H.ok;
 
 function cfg2p(extra) {
@@ -12,6 +13,66 @@ function cfg2p(extra) {
   }, extra || {});
 }
 function draw(s, dir, r, c) { return Rules.applyCommand(s, { type: 'draw', dir: dir, r: r, c: c }); }
+
+test('claiming a gold box and a regular box on one edge gives three points and one extra turn', function () {
+  var s = Rules.createGame(cfg2p({ rows: 1, cols: 2, goldBoxes: [[0, 0], [0, 0], [2, 2]] }));
+  eq(s.cfg.goldBoxes, [[0, 0]]);
+  [['h', 0, 0], ['h', 0, 1], ['h', 1, 0], ['h', 1, 1], ['v', 0, 0], ['v', 0, 2]].forEach(function (e) {
+    ok(draw(s, e[0], e[1], e[2]).ok);
+  });
+  var edge = Rules.previewDraw(s, 'v', 0, 1);
+  eq(Rules.claimPoints(s, edge.claims), 3);
+  var p = s.current;
+  var result = draw(s, 'v', 0, 1);
+  eq(s.scores[p], 3);
+  eq(s.current, p);
+  eq(s.boxesLeft, 0);
+  eq(Rules.outcome(s).winner, p);
+  eq(result.events.filter(function (event) { return event.type === 'extra-turn'; }).length, 1);
+  eq(Rules.scoreBreakdown(s, p, 0).boxes, 2);
+  eq(Rules.scoreBreakdown(s, p, 0).components[0].points, 300);
+  eq(Rules.hashState(Rules.deserialize(Rules.serialize(s))), Rules.hashState(s));
+});
+
+test('gold points can end a race before the board is full', function () {
+  var s = Rules.createGame(cfg2p({ rows: 1, cols: 2, goldBoxes: [[0, 0]], goal: { type: 'first-to', target: 2 } }));
+  [['h', 0, 0], ['v', 0, 0], ['v', 0, 1], ['h', 1, 0]].forEach(function (e) { ok(draw(s, e[0], e[1], e[2]).ok); });
+  eq(s.reason, Rules.TERMINAL.GOAL);
+  eq(s.scores[s.winner], 2);
+  eq(s.boxesLeft, 1);
+});
+
+test('every practice rival chooses valid edges on the two large sheets', function () {
+  eq(Content.PRACTICE_AI.length, 10);
+  eq(new Set(Content.PRACTICE_AI.map(function (rival) { return rival.id; })).size, 10);
+  ['p-wide', 'p-grand'].forEach(function (id) {
+    Content.PRACTICE_AI.forEach(function (rival) {
+      var s = Rules.createGame(Content.practiceConfig(id, rival.id, 87));
+      var e = Rules.aiMove(s, rival.id);
+      ok(draw(s, e.dir, e.r, e.c).ok);
+      var far = { dir: 'h', r: s.rows, c: s.cols - 1 };
+      if (!Rules.checkDraw(s, far.dir, far.r, far.c)) ok(draw(s, far.dir, far.r, far.c).ok);
+    });
+  });
+});
+
+test('the sacrificer hands over two boxes when it can gain a separate chain', function () {
+  var s = Rules.createGame(cfg2p({ rows: 1, cols: 6, holes: [[0, 2]] }));
+  s.he = [new Array(6).fill(-1), new Array(6).fill(-1)];
+  s.ve[0][0] = -1;
+  var counter = Rules.aiMove(Rules.clone(s), 'hard');
+  eq(counter, { dir: 'v', r: 0, c: 1 });
+  var handout = Rules.aiMove(s, 'sacrifice');
+  eq(handout, { dir: 'v', r: 0, c: 2 });
+  ok(draw(s, handout.dir, handout.r, handout.c).ok);
+  eq(s.current, 1);
+  ok(draw(s, 'v', 0, 1).ok);
+  eq(s.scores, [0, 2]);
+  eq(s.current, 1);
+  eq(Rules.legalActions(s).every(function (edge) {
+    return Rules.chainOffer(s, edge) === 3;
+  }), true);
+});
 
 // ---------- createGame ----------
 test('createGame shapes: he/ve/cells dimensions', function () {

@@ -34,14 +34,18 @@ export function usedKeys() {
   for (const m of read('native/audio.ts').match(/CAPTIONS[^}]+}/)[0].matchAll(/: "([^"]+)"/g)) add(m[1]);
   ['Global', 'Platform', '#', 'Name', 'Score', 'Board', 'Time', 'easy', 'medium', 'hard', 'Draw a line', 'Claim a box',
     'Extra turns chain', 'The third side is a gift', 'Winning', 'Controls', 'Lesson complete', 'Time!', 'A tie!', 'Victory!', 'Defeat',
-    'Matches', 'Wins', 'Boxes claimed', 'Best chain', 'Journey stars', 'Time played',
+    'Matches', 'Wins', 'Boxes claimed', 'Points from boxes', 'Best chain', 'Journey stars', 'Time played',
     // ternaries and fallbacks inside T(…)
     'Claim the most boxes', 'horizontal edge row {r} column {c}', 'vertical edge row {r} column {c}', 'That move is not allowed.',
-    'A tie.', 'Victory!', 'Defeat.', 'Player {id}'].forEach(add);
+    'A tie.', 'Victory!', 'Defeat.', 'Player {id}', 'Puzzle missed',
+    'Could not open the room. Check the code or try again.', 'Reconnecting…', 'The live connection closed.',
+    'Move unavailable. Try again.', 'Connecting to the sheet…', 'Bronze', 'Silver', 'Gold', 'Platinum',
+    'Diamond', 'Master', 'Grandmaster'].forEach(add);
   const Content = require('../js/content.js');
   Content.JOURNEY.forEach((l) => { add(l.name); add(l.intro); });
   Content.CHALLENGES.forEach((c) => { add(c.name); add(c.goalText); });
   Content.PRACTICE.forEach((p) => add(p.name));
+  Content.PRACTICE_AI.forEach((ai) => add(ai.label));
   Content.THEMES.forEach((t) => add(t.name));
   Content.tutorialLessons().forEach((l) => { add(l.title); add(l.text); });
   add(Content.dailyConfig('2026-01-01').goalText);

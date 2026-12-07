@@ -5,6 +5,7 @@ var H = require('./helpers.js');
 [['rules.test.js', './rules.test.js'],
  ['session.test.js', './session.test.js'],
  ['content.test.js', './content.test.js'],
+ ['endgames.test.js', './endgames.test.js'],
  ['store.test.js', './store.test.js']
 ].forEach(function (f) {
   H.beginFile(f[0]);

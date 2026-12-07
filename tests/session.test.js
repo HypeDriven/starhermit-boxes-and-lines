@@ -28,6 +28,24 @@ test('create/apply/logs', function () {
   eq(s.lastCmdId, 'c1');
 });
 
+test('playback steps one recorded edge at a time and shows the terminal result on the last edge', function () {
+  var s = Session.create(mkCfg({ rows: 1, cols: 2, goldBoxes: [[0, 0]] }));
+  [['h', 0, 0], ['v', 0, 0], ['v', 0, 1], ['h', 1, 0]].forEach(function (edge, i) {
+    ok(Session.apply(s, { type: 'draw', dir: edge[0], r: edge[1], c: edge[2], id: String(i) }).ok);
+  });
+  ok(Session.apply(s, { type: 'resign' }).ok);
+  var record = Session.envelope(s);
+  eq(Session.replayPosition(record, 0).state.he[0][0], 0);
+  eq(Session.replayPosition(record, 1).last, { dir: 'h', r: 0, c: 0 });
+  eq(Session.replayPosition(record, 3).state.over, false);
+  var last = Session.replayPosition(record, 4);
+  eq(last.count, 4);
+  eq(last.state.over, true);
+  eq(last.state.scores, s.state.scores);
+  eq(last.state.winner, s.state.winner);
+  eq(Session.replayPosition(record, 5), null);
+});
+
 test('duplicate command id rejected, not double-applied', function () {
   var s = Session.create(mkCfg());
   var cmd = firstEdge(s); cmd.id = 'dup';

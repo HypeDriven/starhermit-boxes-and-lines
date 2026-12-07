@@ -138,6 +138,7 @@
   function replay(env) {
     if (!env || env.v !== REPLAY_VERSION || !env.cfg) return null;
     var state = Rules.createGame(env.cfg);
+    var forfeited = [];
     for (var i = 0; i < env.commands.length; i++) {
       var cmd = env.commands[i];
       if (cmd && cmd.type === 'draw' && !state.over) {
@@ -147,10 +148,35 @@
           if (!edge || edge.dir !== cmd.dir || edge.r !== cmd.r || edge.c !== cmd.c) return null;
         }
       }
-      var res = Rules.applyCommand(state, cmd);
+      var res = env.cfg.kind === 'online' ? Rules.applyRoomCommand(state, forfeited, cmd) : Rules.applyCommand(state, cmd);
       if (!res.ok) return null;
     }
     return Rules.hashState(state);
+  }
+
+  // Playback visualizes recorded commands without recomputing old AI
+  // choices. A newer rival can still watch a game played by an older one.
+  function replayPosition(env, edgeIndex) {
+    if (!env || env.v !== REPLAY_VERSION || !env.cfg || !Array.isArray(env.commands)) return null;
+    if (!Number.isInteger(edgeIndex) || edgeIndex < 0) return null;
+    var state;
+    try { state = Rules.createGame(env.cfg); } catch (e) { return null; }
+    var index = 0, last = null;
+    var forfeited = [];
+    var count = env.commands.filter(function (cmd) { return cmd && cmd.type === 'draw'; }).length;
+    if (edgeIndex > count) return null;
+    for (var i = 0; i < env.commands.length; i++) {
+      var cmd = env.commands[i];
+      if (!cmd) return null;
+      if (index === edgeIndex && (cmd.type === 'draw' || index < count)) break;
+      var result = env.cfg.kind === 'online' ? Rules.applyRoomCommand(state, forfeited, cmd) : Rules.applyCommand(state, cmd);
+      if (!result.ok) return null;
+      if (cmd.type === 'draw') {
+        index++;
+        last = { dir: cmd.dir, r: cmd.r, c: cmd.c };
+      }
+    }
+    return { state: state, last: last, count: count };
   }
 
   return {
@@ -165,6 +191,7 @@
     aiStep: aiStep,
     tick: tick,
     envelope: envelope,
-    replay: replay
+    replay: replay,
+    replayPosition: replayPosition
   };
 });

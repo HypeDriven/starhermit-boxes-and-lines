@@ -11,7 +11,7 @@
 | Genre | Turn-based territory strategy (pencil-and-paper classic, single sheet) |
 | Players | 1 human vs 1–3 AI rivals locally |
 | Session length | 2×3 lesson sheets ≈ 1 min; 4×4 ≈ 3–5 min; 7×7 journey finale ≈ 10 min |
-| Platforms | StarHermit engine 1.55.0 script game: natively in the StarHermit client, in desktop and mobile browsers (portrait and landscape) through the engine's web runtime |
+| Platforms | StarHermit engine 1.58.0 script game: natively in the StarHermit client, in desktop and mobile browsers (portrait and landscape) through the engine's web runtime |
 | Rendering | `starhermit:scene` desk, paper, dots, edges and folding boxes; `starhermit:ui` HUD, dialogs and a "button board" mirror that is always on screen and fully playable on its own |
 | Networking | None standalone; signed in, the runtime's platform modules carry the cloud save, the game's settings, the invite link, the profile names and the leaderboard post after a ranked sheet (see §12). `server.js` is a local static host whose session/score routes the client does not call |
 
@@ -19,7 +19,7 @@ File map (everything that ships or tests the game):
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform,storage,clipboard`, 13 `control.*` actions with `engine.gamepad.*` defaults and Options groups |
+| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.58.0`, `engine.minor=58`, capabilities `platform,storage,clipboard`, 13 `control.*` actions with `engine.gamepad.*` defaults and Options groups |
 | `index.html`, `starhermit-files.json` | The web loader and file index `starhermit package --web .` writes (`npm run package`; never edited by hand) |
 | `native/main.ts` | Entry module: the sheet in play (session, AI pacing on fixed steps, clock, lessons, end of sheet → stars, bests, stats, achievements, leaderboards), screen state, input routing, lifecycle |
 | `native/screens.ts` | Every screen, the HUD, the button board, toast, captions, pause dialog (`starhermit:ui`, immediate mode) and the responsive layouts |
@@ -104,13 +104,19 @@ Worked example: journey stage 1 (2×3, par 120 s) won 4–2 in 80 s → 400 + 50
 |---|---|---|---|---|
 | Journey | title card / ▶ Play | 40 authored stages `j01`–`j40` (2×3 → 7×7; Pip → Margot → Vega; 2–4 pencils; prefilled ink from stage 3; clocks from stage 10; every fifth stage is a MASTERY stage with a margin target) | yes | no / yes |
 | Daily Sheet | title card | `dailyConfig(utcDate)`: seed = hash of `boxes-and-lines:daily:YYYY-MM-DD`; board from {3×3, 4×4, 4×5, 5×5, 5×6}; random AI level; 35 % chance of a clock (≥ 90 s, 12 s per box); 40 % chance of 2–6 pre-inked edges; one of the three always-unlocked themes. Replayable; best score kept; countdown to the next UTC day on the card | yes | no / yes |
-| Practice | title card → Practice | Sketch 3×3 / Study 4×4 / Master Sheet 6×6, rival level, fresh random seed | no | yes / yes |
-| Challenge | title card → Challenge | Sixty-Second Desk (3×3, 60 s clock), The Long Sheet (6×7), Head Start (Margot opens, 6 inked lines), Four Pencils (three rivals), First to Five (race to 5 boxes, hard AI), Surveyor's Exam (4×4 vs Vega, no hints) | yes | no / per challenge |
+| Practice | title card → Practice | Five sheet sizes from 3×3 to 12×16 and ten rivals. The 8×10 and 12×16 sheets support pan, zoom, and a scrollable button board. | no | yes / yes |
+| Challenge | title card → Challenge | Timed sheets, preset lines, races, multiple rivals, and two golden sheets. Marked gold boxes award two points and grant the usual extra turn. | yes | no / per challenge |
+| Replays | Title → Replays or Watch replay from Results | The last 20 finished sheets on this device. Step through recorded lines and see the scores at each step. | no | no / no |
+| Endgame puzzles | Title → Endgame puzzles | 4,200 positions grouped by lines remaining. Win the sheet or claim the requested boxes against Vega's exact endgame play. Completed puzzles are marked in the library. | no | no / yes |
+| Daily puzzle | Endgame puzzles → Daily puzzle | One shared endgame per UTC day, three tries, and a streak for consecutive solved days. Starting a puzzle spends a try. | no | no / no |
+| Friend rooms | Title → Friend rooms | Share a private code for two to four players, then play a 3×3, 4×4, or 5×6 sheet. The server validates each line and gives each player up to a minute per move. | yes | no / no |
 | Learn | title card → Learn | L1 draw two lines; L2 close a prepared box; L3 claim two boxes in one turn; L4 draw three safe lines; L5 full 3×3 vs Pip. Goals match rules events (`draw`, `box`, `draw-safe`, `over`) | no | yes / yes |
 
 Difficulty curve: sheet area grows 6 → 49 boxes; rival level steps at stages 5 (Margot) and 15 (Vega); the number of pencils rises to 3 at stage 6 and 4 at stage 19; clocks appear at 10, 17, 20, 23, 30, 34, 38, 40; star margins rise from 1 to 5.
 
 Unlocks: desk themes Midnight Studio at 15 total stars and Rosewood Parlour at 40 (`content.js THEMES`, checked by `native/main.ts themeFor`); journey stages gate on the previous star. Achievements (`store.js ACHIEVEMENTS`): First Box, First Victory, Chain Reaction (3+ boxes in one turn), Ten Sheets In, Daily Habit (three dailies), Five Hundred (500 boxes lifetime). Stats tracked: rounds, wins, boxes claimed, best chain, play time, daily streak.
+
+Live results update an all-time Elo rating and a separate rating that starts at Bronze each UTC calendar month. Online points account for boxes won, sheet size, and opposing ratings. Weekly points reset Mondays at midnight UTC and all-time points carry forward.
 
 ## 6. Controls and interaction
 
@@ -160,11 +166,11 @@ Desk themes (`content.js THEMES`, 3D palette as hex ints): Graph Paper Desk (des
 
 **Motion.** Camera FOV 40 with a 14 s idle drift of 0.12 units, 0.8 s eased reset, a rise-and-confetti flourish on game over (`startCamRise`, pooled ≤ 260 paper chips), pencil bursts on every draw. With ambient motion on, dust motes drift in the lamp light above the sheet and the active seat token breathes gently. **Reduced motion** (the runtime's accessibility option): folds take 0.15 s, every event animation is capped at 0.3 s, no drift, camera rise or confetti, dust motes are hidden and the seat token holds still.
 
-**Graphics.** Lighting is a warm key directional light plus a hemisphere fill (three.js r160 intensities and shadow values with the shadow box fitted to the sheet, engine minor 28; reflections from `RoomEnvironment(renderer)` as each standard material's own envMap at the page's `envMapIntensity`), ACES filmic tone mapping at exposure 1.05. The look follows the runtime's graphics level (Options › Graphics: Auto from the detected device, or the player's choice; the runtime also owns render scale, the pixel-ratio cap, adaptive resolution, the frame-rate limit and readout). The engine-owned effects (shadows and their map size, AO, bloom resolution, grade, anti-aliasing) are the level's own (`levelSettings()`); `native/quality.ts` keys the game's art to the level's quality tier (the browser build's four presets). At each tier's anchor level (quantum, molecular, terrestrial, galactic):
+**Graphics.** Lighting is a warm key directional light plus a hemisphere fill (three.js r160 intensities and shadow values with the shadow box fitted to the sheet, engine minor 28; reflections from `RoomEnvironment(renderer)` as each standard material's own envMap at the page's `envMapIntensity`), ACES filmic tone mapping at exposure 1.05. The look follows the runtime's graphics level (Options › Graphics: Auto selects a level for the device. Custom lowers renderer effects independently of the sheet’s art tier. The runtime also owns render scale, the pixel-ratio cap, adaptive resolution, the frame-rate limit and readout). The engine-owned effects (shadows and their map size, AO, bloom resolution, grade, anti-aliasing) are the level's own (`levelSettings()`); `native/quality.ts` keys the game's art to the level's quality tier (the browser build's four presets). At each tier's anchor level (quantum, molecular, terrestrial, galactic):
 
 | | Low | Balanced | High | Ultra |
 |---|---|---|---|---|
-| Shadows (key light, `renderer.shadowMap`) | off | 1024² | 2048² | 4096² (softer edge) |
+| Shadows (key light, `renderer.shadowMap`) | off | 1024² | 2048² (PCSS `shadow.penumbra`) | 4096² (PCSS `shadow.penumbra`) |
 | Ambient occlusion (`renderer.ao`) | off | off | ½ res, 8 samples | full res, 16 |
 | Bloom (`renderer.bloom`, threshold 0.88; the active seat token is HDR so it glows) | off | ½ res | ½ res | full |
 | Colour grade (`renderer.grade`: gentle S-curve, saturation 1.1, cool shadows / warm highlights, 0.34 vignette) | off | on | on | on |
@@ -300,9 +306,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.58.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.58.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -316,4 +322,6 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+Host API minor 57 lets Auto use measured GPU frame time on WebGPU and more conservative estimates for older mobile GPUs. Custom can reduce shadows, ambient occlusion, bloom, grading and anti-aliasing while retaining the sheet’s art tier. The paper grid texture stays within the active level’s texture limit on large sheets.
+
+Host API minor 58 enables contact-hardening directional shadows (`key.shadow.penumbra`) on High and Ultra tiers (2048² and 4096² shadow maps) so folding boxes, ink pins and raised lines cast crisp shadows where they meet the graph paper and soften gently with height.

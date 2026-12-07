@@ -83,6 +83,10 @@ key Tab 2
 frames 3
 key Tab 2
 frames 3
+key Tab 2
+frames 3
+key Tab 2
+frames 3
 key Enter 2
 until 60 Global
 frames 10
@@ -90,6 +94,10 @@ save scores
 key Escape 2
 until 60 Daily Sheet
 frames 30
+key Tab 2
+frames 3
+key Tab 2
+frames 3
 key Tab 2
 frames 3
 key Tab 2

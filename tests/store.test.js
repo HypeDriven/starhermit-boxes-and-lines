@@ -19,6 +19,17 @@ test('checksum stable and matches independent FNV-1a', function () {
   ok(Store.checksum('hello') !== Store.checksum('hellp'), 'sensitive to input');
 });
 
+test('replays retain the most recent twenty in play order', function () {
+  localStorage.removeItem('boxesandlines.replays.v1');
+  for (var i = 1; i <= 24; i++) {
+    Store.rememberReplay({ at: i, envelope: { v: 1, cfg: { id: 'sheet' }, commands: [], result: { scores: [1, 0] } } });
+  }
+  var entries = Store.loadReplays();
+  eq(entries.length, 20);
+  eq(entries[0].at, 24);
+  eq(entries[19].at, 5);
+});
+
 test('save/load round-trip via shimmed localStorage', function () {
   localStorage.clear();
   var doc = Store.fresh();

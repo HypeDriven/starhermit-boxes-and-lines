@@ -4,7 +4,7 @@
   "description": "Boxes & Lines — a turn-based territory strategy game on a dimensional graph-paper desk, on the StarHermit engine.",
   "scripts": {
     "test": "npm run test:unit && npm run test:native",
-    "test:unit": "node tests/run.js && node tests/server.test.mjs && node --test tests/i18n.test.mjs tests/migrate.test.mjs",
+    "test:unit": "node tests/run.js && node tests/server.test.mjs && node --test tests/i18n.test.mjs tests/migrate.test.mjs tests/online.test.mjs",
     "test:native": "node tests/native.mjs",
     "test:browser": "node tools/browser-play.mjs .",
     "package": "node tools/package-web.mjs",

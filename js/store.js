@@ -34,6 +34,8 @@
       journeyBest: {},         // levelId -> score
       challengeBest: {},       // challengeId -> score
       dailiesDone: {},         // dateStr -> score
+      puzzlesSolved: {},
+      dailyPuzzles: {},
       achievements: {},        // key -> unlockedAtMs
       stats: { rounds: 0, wins: 0, boxesClaimed: 0, bestChain: 0, playMs: 0, dailyStreak: 0, lastDaily: '' },
       cosmetics: { theme: 'graphite' }
@@ -115,6 +117,17 @@
     var done = Object.assign({}, b.tutorialDone || {});
     Object.keys(a.tutorialDone || {}).forEach(function (id) { if (a.tutorialDone[id]) done[id] = true; });
     a.tutorialDone = done;
+    a.puzzlesSolved = Object.assign({}, b.puzzlesSolved || {}, a.puzzlesSolved || {});
+    var puzzles = Object.assign({}, b.dailyPuzzles || {});
+    Object.keys(a.dailyPuzzles || {}).forEach(function (day) {
+      var local = a.dailyPuzzles[day];
+      var remote = puzzles[day];
+      puzzles[day] = {
+        attempts: Array.from(new Set((local.attempts || []).concat(remote ? remote.attempts || [] : []))),
+        solved: !!(local.solved || (remote && remote.solved)),
+      };
+    });
+    a.dailyPuzzles = puzzles;
     var ach = Object.assign({}, b.achievements || {});
     Object.keys(a.achievements || {}).forEach(function (k) {
       ach[k] = ach[k] ? Math.min(ach[k], a.achievements[k]) : a.achievements[k]; // earliest unlock
@@ -138,6 +151,29 @@
   }
   function saveBoards(b) {
     try { localStorage.setItem(LB_KEY, JSON.stringify(b)); } catch (e) {}
+  }
+
+  var REPLAY_KEY = 'boxesandlines.replays.v1';
+  var replayFallback = [];
+  var replayStorageFailed = false;
+  function loadReplays() {
+    if (replayStorageFailed) return replayFallback;
+    try {
+      var raw = localStorage.getItem(REPLAY_KEY);
+      if (!raw) return replayFallback;
+      var record = JSON.parse(raw);
+      if (Array.isArray(record)) return record.filter(function (entry) {
+        return entry && Number.isFinite(entry.at) && entry.envelope &&
+          entry.envelope.cfg && Array.isArray(entry.envelope.commands) &&
+          entry.envelope.result && Array.isArray(entry.envelope.result.scores);
+      }).slice(0, 20);
+    } catch (e) { /* Storage may be disabled. */ }
+    return replayFallback;
+  }
+  function rememberReplay(entry) {
+    var replays = [entry].concat(loadReplays()).slice(0, 20);
+    replayFallback = replays;
+    try { localStorage.setItem(REPLAY_KEY, JSON.stringify(replays)); } catch (e) { replayStorageFailed = true; }
   }
 
   // Ties: higher score, then fewer invalid actions, then lower elapsed,
@@ -167,6 +203,7 @@
     ACHIEVEMENTS: ACHIEVEMENTS,
     load: load, loadRaw: loadRaw, save: save, fresh: fresh, migrate: migrate, mergeProgress: mergeProgress,
     checksum: checksum,
-    loadBoards: loadBoards, saveBoards: saveBoards, sortEntries: sortEntries
+    loadBoards: loadBoards, saveBoards: saveBoards, sortEntries: sortEntries,
+    loadReplays: loadReplays, rememberReplay: rememberReplay
   };
 });

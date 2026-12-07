@@ -7,9 +7,8 @@
 // and dust-mote budgets scaled within the tier by the level's particle
 // budget against the tier's anchor level (quantum, molecular, terrestrial,
 // galactic), at most 4×, capped at the 260-chip / 48-mote pools. The
-// runtime owns what the old Graphics panel did besides: Auto and the level
-// choice, render scale and the pixel-ratio cap, adaptive resolution and the
-// frame-rate limit and readout.
+// runtime chooses the level and render scale in Auto. Custom can lower
+// individual renderer effects without changing the art tier.
 import { levelSettings, type GraphicsLevel, type LevelSettings, type QualityTier } from "starhermit:engine";
 import type { AntialiasMode } from "starhermit:scene";
 
@@ -21,6 +20,8 @@ export interface Budget {
   texture: number;
   /** Sheet grid texture pixels per cell. */
   paperCell: number;
+  /** The engine's texture dimension limit applies to generated sheets too. */
+  maxTextureSize: number;
   /** Ink-pin cylinder segments. */
   dotSegments: number;
   /** Confetti chips and dust motes. */
@@ -55,7 +56,7 @@ const ART: Record<Preset, Art> = {
   high: { reflections: true, detailed: true, particles: "high", animated: true },
   ultra: { reflections: true, detailed: true, particles: "high", animated: true },
 };
-const BUDGETS: Record<Preset, Budget> = {
+const BUDGETS: Record<Preset, Omit<Budget, "maxTextureSize">> = {
   low: { material: "lambert", texture: 256, paperCell: 32, dotSegments: 8, particles: 40, dust: 12 },
   balanced: { material: "standard", texture: 512, paperCell: 48, dotSegments: 12, particles: 90, dust: 24 },
   high: { material: "physical", texture: 1024, paperCell: 64, dotSegments: 16, particles: 160, dust: 36 },
@@ -81,7 +82,7 @@ export function lookFor(s: LevelSettings = levelSettings()): Look {
     grade: s.grade,
     antialias: s.antialias,
     budget: {
-      ...b, texture: Math.min(b.texture, s.maxTextureSize),
+      ...b, texture: Math.min(b.texture, s.maxTextureSize), maxTextureSize: s.maxTextureSize,
       particles: Math.min(MAX_PARTICLES, Math.round(b.particles * k)), dust: Math.min(MAX_DUST, Math.round(b.dust * k)),
     },
   };

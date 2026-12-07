@@ -1,0 +1,21 @@
+# viewport 390x844@1
+until 300 Daily Sheet
+touch Play
+until 100 Your turn
+frames 60
+# A swipe across two edges crosses an intermediate dot and draws nothing.
+swipe 25% 36% 58% 36% 12
+expect Your turn
+# The adjacent dot pair draws an edge and passes to Pip.
+swipe 25% 36% 42% 36% 12
+until 25 Pip’s turn
+save swiped-edge
+until 90 Your turn
+# Hint persists and names the edge. Its visible action draws the same edge.
+touch =Hint
+until 90 Hint: try the
+frames 120
+expect Hint: try the
+touch =Draw a line
+until 25 Pip’s turn
+save hinted-edge

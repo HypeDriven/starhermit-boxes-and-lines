@@ -45,7 +45,9 @@ function validate() {
       if (seenIds[cfg.id]) err(tag + ': duplicate id (also ' + seenIds[cfg.id] + ')');
       seenIds[cfg.id] = tag;
       if (cfg.version !== Content.CONTENT_VERSION) err(tag + ': version ' + cfg.version + ' !== CONTENT_VERSION ' + Content.CONTENT_VERSION);
-      if (!(cfg.rows >= 1 && cfg.rows <= 8 && cfg.cols >= 1 && cfg.cols <= 8)) err(tag + ': rows/cols out of range (' + cfg.rows + 'x' + cfg.cols + ')');
+      var compact = cfg.rows >= 1 && cfg.rows <= 8 && cfg.cols >= 1 && cfg.cols <= 8;
+      var large = cfg.kind === 'practice' && ((cfg.rows === 8 && cfg.cols === 10) || (cfg.rows === 12 && cfg.cols === 16));
+      if (!compact && !large) err(tag + ': rows/cols out of range (' + cfg.rows + 'x' + cfg.cols + ')');
       if (!Array.isArray(cfg.players) || cfg.players.length < 1 || cfg.players.length > 4) err(tag + ': players count ' + (cfg.players || []).length);
       else {
         var humans = cfg.players.filter(function (p) { return p.type !== 'ai'; }).length;
@@ -74,10 +76,14 @@ function validate() {
       if (!state.over) return err(tag + ': SOFT LOCK / unbounded — not terminal after ' + cmds + ' commands');
       if (!state.reason) err(tag + ': terminal without reason');
       var scoreSum = state.scores.reduce(function (a, b) { return a + b; }, 0);
-      if (scoreSum !== initialBoxes - state.boxesLeft) err(tag + ': score sum ' + scoreSum + ' !== boxes claimed ' + (initialBoxes - state.boxesLeft));
+      var claimed = [];
+      state.cells.forEach(function (row, r) { row.forEach(function (owner, c) { if (owner >= 0) claimed.push([r, c]); }); });
+      if (claimed.length !== initialBoxes - state.boxesLeft) err(tag + ': incorrect number of unclaimed boxes');
+      var expectedPoints = Rules.claimPoints(state, claimed);
+      if (scoreSum !== expectedPoints) err(tag + ': score sum ' + scoreSum + ' !== awarded points ' + expectedPoints);
       if (!isGoalCfg) {
         if (state.reason !== 'board-full') err(tag + ': expected board-full, got ' + state.reason);
-        if (scoreSum !== initialBoxes) err(tag + ': score sum ' + scoreSum + ' !== initial boxesLeft ' + initialBoxes);
+        if (claimed.length !== initialBoxes) err(tag + ': full sheet has unclaimed boxes');
       }
       var moves = state.moves.reduce(function (a, b) { return a + b; }, 0);
       if (moves > edgeCount(state.rows, state.cols)) err(tag + ': moves ' + moves + ' exceed edge count');

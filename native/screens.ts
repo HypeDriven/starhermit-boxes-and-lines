@@ -33,17 +33,20 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // sub-line, the button board a compact panel beside the scene). The desk is
 // framed into the space the HUD and the board leave (render.setPlayfield).
 import { clipboard, frame } from "starhermit:engine";
+import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
 import { requestSignIn } from "starhermit:platform";
 import { TextureLoader, type Texture } from "starhermit:scene";
-import { Content, Store, type BoardEntry, type Edge } from "./classic.ts";
+import { Content, Rules, Store, type BoardEntry, type Edge } from "./classic.ts";
 import { T } from "./i18n.ts";
+import * as online from "./online.ts";
+import { BAND_SIZE, DAILY_ATTEMPTS, PUZZLES_PER_PAGE, dailyPuzzleStreak, endgameConfig } from "./positions.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
   app, canGoBack, canHint, canUndo, dailyCountdown, doHint, doSkip, doUndo, edgeLabel, fmtTime, game, goTitle,
-  isHumanTurn, keysText, leaveSheet, nextSheet, objectiveText, onPick, pauseGame, playerName, resumeGame, retry,
-  sameEdge, screenBack, settings, showScreen, starsText, startDaily, startGame, startLesson, startPractice, subLine, toast, totalStars,
+  isHumanTurn, keysText, leaveEndgame, leaveReplay, leaveSheet, levelName, nextSheet, objectiveText, onPick, openReplay, pauseGame, playerName, puzzleGoal, resumeGame, retry, seekReplay,
+  sameEdge, screenBack, settings, showRooms, showScreen, starsText, startDaily, startDailyPuzzle, startEndgame, startGame, startLesson, startPractice, subLine, suggestedEdge, toast, totalStars,
   turnText, utcDate,
 } from "./main.ts";
 
@@ -127,9 +130,12 @@ function firstLabel(): string | null {
     case "journey": return journeyLabel(0);
     case "challenge": return T(Content.CHALLENGES[0]!.name);
     case "learn": return lessonLabel(0);
-    case "results": return "↻ " + T("Retry");
+    case "results":
+      if (app.results?.online) return T("Friend rooms");
+      if (app.results?.puzzle && app.results.canNext) return T("Next") + " →";
+      return app.results?.canRetry === false ? T("Endgame puzzles") : "↻ " + T("Retry");
     case "settings": return T("Captions for sound cues");
-    case "help": case "profile": case "scores": return T("← Back");
+    case "help": case "profile": case "scores": case "replays": case "puzzles": case "rooms": case "points": return T("← Back");
     default: return null;
   }
 }
@@ -160,7 +166,12 @@ function hud(L: Layout): void {
   const pad = L.portrait || L.shortLand ? 8 : 10;
   const inner = L.lw - pad * 2;
   const left = !!settings.leftHanded;
-  const actions: Btn[] = [
+  const replay = g.replay;
+  const actions: Btn[] = replay ? [
+    { id: "prev-replay-line", text: T("Previous line"), style: ["btn", "btn-hud"], disabled: replay.index <= 0, act: () => seekReplay(replay.index - 1) },
+    { id: "next-replay-line", text: T("Next line"), style: ["btn", "btn-hud"], disabled: replay.index >= replay.count, act: () => seekReplay(replay.index + 1) },
+    { id: "close-replay", text: T("Replays"), style: ["btn", "btn-hud"], act: () => queueMicrotask(leaveReplay) },
+  ] : [
     { id: "btn-hint", text: T("Hint"), style: ["btn", "btn-hud"], disabled: !canHint() || !!app.screen || app.paused, act: doHint },
     { id: "btn-undo", text: T("Undo"), style: ["btn", "btn-hud"], disabled: !canUndo() || !!app.screen || app.paused, act: doUndo },
     { id: "btn-skip", text: T("Skip"), style: ["btn", "btn-hud"], disabled: !!app.screen || app.paused, act: doSkip },
@@ -171,8 +182,10 @@ function hud(L: Layout): void {
   const objective = (w: number | null): void => {
     ui.column("hud-objective", () => {
       const tw = (w ?? 400) - 28;
+      const suggested = suggestedEdge();
       para(objectiveText(), tw, "hud-title", "objective-text");
-      if (!L.shortLand) para(subLine() || " ", tw, "hud-sub", "objective-sub");
+      if (!L.shortLand || replay || suggested) para(subLine() || " ", tw, "hud-sub", "objective-sub");
+      if (suggested) hudBtn({ id: "draw-suggested", text: T("Draw a line"), style: ["btn", "btn-hud"], act: () => onPick(suggested) }, null);
     }, { style: "hud-block", spacing: 2, ...(w != null ? { width: w } : {}) });
   };
   const chips = (): void => {
@@ -189,6 +202,10 @@ function hud(L: Layout): void {
     }, { spacing: 6, align: "center" });
   };
   const clockText = (): { text: string; low: boolean } => {
+    if (g.online) {
+      const remaining = online.millisLeft(g.online.view.deadline);
+      return { text: fmtTime(Math.ceil(remaining / 1000) * 1000), low: remaining <= 10000 };
+    }
     const limit = g.cfg.timeLimitSec;
     if (!limit) return { text: fmtTime(g.sess.elapsedMs), low: false };
     const remain = Math.max(0, limit * 1000 - g.sess.elapsedMs);
@@ -196,10 +213,12 @@ function hud(L: Layout): void {
   };
   const status = (w: number | null): void => {
     ui.row("hud-status", () => {
-      ui.style(__l10nStyle("turn")).id("turn-indicator").label(turnText());
+      if (!replay) ui.style(__l10nStyle("turn")).id("turn-indicator").label(turnText());
       chips();
-      const c = clockText();
-      ui.style(__l10nStyle(c.low ? "clock-low" : "clock")).id("clock").label(c.text);
+      if (!replay && (!g.online || !g.finished)) {
+        const c = clockText();
+        ui.style(__l10nStyle(c.low ? "clock-low" : "clock")).id("clock").label(c.text);
+      }
     }, { style: "hud-block", spacing: 14, align: "center", ...(w != null ? { width: w } : {}) });
   };
   const actionRow = (): void => {
@@ -241,7 +260,7 @@ function hud(L: Layout): void {
   // --- portrait: the thumb tray
   if (L.portrait) {
     const tw = inner;
-    const bw = Math.floor((tw - 16 - 3 * 8) / 4);
+    const bw = Math.floor((tw - 16 - (actions.length - 1) * 8) / actions.length);
     const h = sizeOf("tray", 0, 64).h;
     const r = ui.place("tray", { anchor: "top-start", x: pad, y: L.lh - pad - h }, () => {
       ui.row("tray-row", () => { for (const b of actions) hudBtn({ ...b, style: ["btn", "btn-hud", { minHeight: 48 }] }, bw); }, { style: "hud-tray", spacing: 8, width: tw, justify: "space-evenly" });
@@ -250,8 +269,27 @@ function hud(L: Layout): void {
     tray.h = h + pad;
   }
 
+  let zoomH = 0;
+  if (render.isLargeSheet()) {
+    const zoom = render.zoomValue();
+    const blocked = !!app.screen || app.paused || g.finished;
+    const controls = ui.place("large-sheet-camera", { anchor: "top-start", x: pad, y: topH + pad }, () => {
+      ui.row("large-sheet-controls", () => {
+        const zoomButton = (id: string, label: string, mark: string, factor: number, disabled: boolean): void => {
+          if (ui.style(...__l10nStyle(["btn", "btn-hud", { width: 44 }])).id(id).button(label, {
+            disabled, content: () => ui.style(__l10nStyle("chip-score")).label(mark),
+          })) render.zoomSheet(factor);
+        };
+        zoomButton("zoom-out", T("Zoom out"), "−", 1 / 1.5, blocked || zoom <= 1);
+        zoomButton("zoom-in", T("Zoom in"), "+", 1.5, blocked || zoom >= render.maximumZoom);
+        button({ id: "fit-sheet", text: T("Fit sheet"), style: ["btn", "btn-hud"], disabled: blocked || zoom <= 1, act: render.resetCamera }, 98);
+        para(T("Drag to pan"), Math.max(70, Math.min(150, inner - 235)), "hud-sub");
+      }, { style: "hud-block", spacing: 8, align: "center" });
+    });
+    zoomH = controls.height / L.sc + pad;
+  }
   // --- the button board
-  const region = { x: pad, y: topH + pad, w: inner, h: L.lh - topH - pad - (tray.h || pad) - (L.portrait ? 8 : 0) };
+  const region = { x: pad, y: topH + pad + zoomH, w: inner, h: L.lh - topH - pad - zoomH - (tray.h || pad) - (L.portrait ? 8 : 0) };
   const mb = mirror(L, region);
   // --- the desk in what is left
   let pf = { ...region };
@@ -262,46 +300,82 @@ function hud(L: Layout): void {
 }
 
 /** The button board in `region`'s bottom (beside the scene on short landscape); its size. */
+let mirrorScroll = { key: "", x: 0, y: 0 };
 function mirror(L: Layout, region: { x: number; y: number; w: number; h: number }): { w: number; h: number } {
   const g = game!;
   const st = g.sess.state;
   const rows = st.rows, cols = st.cols;
   const DOT = L.shortLand ? 12 : 16, GAP = 2, PAD = L.shortLand ? 6 : 12;
   const emph = !!settings.boardMirror;
+  const large = render.isLargeSheet();
+  if (large && !emph) return { w: 0, h: 0 };
   const maxW = L.shortLand ? Math.min(L.lw * 0.38, 320) : region.w;
   const maxH = L.shortLand ? region.h : region.h * (emph ? 0.55 : 0.4);
   const fixed = (n: number): number => (n + 1) * DOT + 2 * n * GAP + PAD * 2 + 2;
   let cell = Math.min((maxW - fixed(cols)) / cols, (maxH - fixed(rows)) / rows, emph ? 56 : 40);
   cell = Math.floor(Math.max(L.shortLand ? 14 : 18, cell));
+  if (large) cell = 28;
   const tracks = (n: number): number[] => Array.from({ length: n * 2 + 1 }, (_, i) => (i % 2 === 0 ? DOT : cell));
   const w = fixed(cols) + cols * cell, h = fixed(rows) + rows * cell;
-  const x = L.shortLand ? region.x + region.w - w : region.x + (region.w - w) / 2;
-  const y = L.shortLand ? region.y + Math.max(0, (region.h - h) / 2) : region.y + region.h - h;
+  const visibleW = large ? Math.min(w, maxW) : w, visibleH = large ? Math.min(h, Math.max(44, maxH)) : h;
+  const x = L.shortLand ? region.x + region.w - visibleW : region.x + (region.w - visibleW) / 2;
+  const y = L.shortLand ? region.y + Math.max(0, (region.h - visibleH) / 2) : region.y + region.h - visibleH;
   const playable = !g.finished && !app.paused && !app.screen && isHumanTurn();
-  ui.place("board-mirror", { anchor: "top-start", x, y }, () => {
+  const key = g.cfg.id + "-" + g.cfg.seed;
+  if (mirrorScroll.key !== key) mirrorScroll = { key, x: 0, y: 0 };
+  const tile = DOT + cell + 2 * GAP;
+  function range(offset: number, available: number, limit: number): [number, number] {
+    if (!large) return [0, limit * 2];
+    const first = Math.floor(Math.max(0, offset - PAD) / tile);
+    const last = Math.ceil((offset + available) / tile);
+    return [first * 2, Math.min(limit * 2, last * 2)];
+  }
+  const [firstRow, lastRow] = range(mirrorScroll.y, visibleH, rows);
+  const [firstCol, lastCol] = range(mirrorScroll.x, visibleW, cols);
+  const drawGrid = (): void => {
     ui.grid("mirror-grid", () => {
-      for (let gr = 0; gr <= rows * 2; gr++) {
-        for (let gc = 0; gc <= cols * 2; gc++) {
+      for (let gr = firstRow; gr <= lastRow; gr++) {
+        for (let gc = firstCol; gc <= lastCol; gc++) {
+          if (large) ui.cell({ row: gr, column: gc });
           const r = gr >> 1, c = gc >> 1;
           if (gr % 2 === 0 && gc % 2 === 0) {
-            ui.column(`d-${r}-${c}`, () => { ui.column(`dd-${r}-${c}`, () => undefined, { style: "mirror-dot", width: 12 * (DOT / 16), height: 12 * (DOT / 16) }); }, { width: DOT, height: DOT, align: "center", justify: "center" });
+            if (large) {
+              ui.id(`d-${r}-${c}`).widget("", {
+                role: "none", size: { width: DOT, height: DOT },
+                draw: (rect) => {
+                  const size = Math.min(rect.width, rect.height) * 0.45;
+                  draw.rect(rect.x + (rect.width - size) / 2, rect.y + (rect.height - size) / 2, size, size, "#72644f");
+                },
+              });
+            } else {
+              ui.column(`d-${r}-${c}`, () => { ui.column(`dd-${r}-${c}`, () => undefined, { style: "mirror-dot", width: 12 * (DOT / 16), height: 12 * (DOT / 16) }); }, { width: DOT, height: DOT, align: "center", justify: "center" });
+            }
           } else if (gr % 2 === 0) edgeButton({ dir: "h", r, c }, cell, DOT, st.he[r]![c]!, playable);
           else if (gc % 2 === 0) edgeButton({ dir: "v", r, c }, DOT, cell, st.ve[r]![c]!, playable);
           else {
             const v = st.cells[r]![c]!;
             ui.column(`cell-${r}-${c}`, () => {
               if (v >= 0) ui.style(__l10nStyle("chip-name"), __l10nStyle({ text: { color: `$p${v % 4}`, size: Math.max(10, cell * 0.45) } })).label(Content.PLAYER_STYLES[v % 4]!.icon);
-            }, { style: v >= 0 ? "mirror-cell-claimed" : "mirror-cell", width: cell, height: cell, align: "center", justify: "center" });
+              if (Rules.isGolden(st, r, c)) ui.style(__l10nStyle("chip-score")).label("2");
+            }, { style: large ? undefined : v >= 0 ? "mirror-cell-claimed" : "mirror-cell", width: cell, height: cell, align: "center", justify: "center" });
           }
         }
       }
     }, { columns: tracks(cols), rows: tracks(rows), gap: GAP, width: w, style: "mirror", padding: PAD });
+  };
+  ui.place("board-mirror", { anchor: "top-start", x, y }, () => {
+    if (large) {
+      const area = ui.scrollArea("large-sheet-buttons-" + key, { width: visibleW, height: visibleH }, drawGrid);
+      mirrorScroll.x = area.scrollLeft / L.sc;
+      mirrorScroll.y = area.scrollTop / L.sc;
+    } else drawGrid();
   });
-  return { w, h };
+  return { w: visibleW, h: visibleH };
 }
 function edgeButton(e: Edge, w: number, h: number, v: number, playable: boolean): void {
   const st = game!.sess.state;
   let label = edgeLabel(e);
+  if (Rules.boxesOfEdge(st, e.dir, e.r, e.c).some(([r, c]) => Rules.isGolden(st, r, c))) label += T(", beside a gold box");
   const cls = ["edge"];
   if (v === -1) { label += T(", pre-drawn"); cls.push("edge-pre"); }
   else if (v > 0) {
@@ -311,6 +385,22 @@ function edgeButton(e: Edge, w: number, h: number, v: number, playable: boolean)
   }
   if (app.hinted && sameEdge(app.hinted.edge, e)) cls.push("edge-hinted");
   if (sameEdge(app.focus, e) || sameEdge(app.armed, e)) cls.push("edge-focused");
+  if (render.isLargeSheet()) {
+    const tint = v > 0 ? Content.PLAYER_STYLES[(v - 1) % 4]!.css : v < 0 ? "#887b69" : "#d5c8b5";
+    const glint = sameEdge(app.focus, e) || sameEdge(app.hinted?.edge ?? null, e);
+    const hit = ui.id(`e-${e.dir}-${e.r}-${e.c}`).widget(label, {
+      role: "button", size: { width: w, height: h }, disabled: v !== 0 || !playable || !!game!.replay,
+      draw: (rect, state) => {
+        const horizontal = e.dir === "h";
+        const insetX = rect.width * (horizontal ? 0.04 : 0.28);
+        const insetY = rect.height * (horizontal ? 0.28 : 0.04);
+        draw.rect(rect.x + insetX, rect.y + insetY, rect.width - insetX * 2, rect.height - insetY * 2,
+          glint || state.focused || state.hovered ? "#9d6509" : tint);
+      },
+    });
+    if (hit.activated && playable) onPick(e);
+    return;
+  }
   if (app.paused || app.screen) {
     // Under a dialog the board is a picture: buttons there would take the
     // dialog's clicks (they were built first).
@@ -318,7 +408,7 @@ function edgeButton(e: Edge, w: number, h: number, v: number, playable: boolean)
     return;
   }
   const hit = ui.style(...__l10nStyle(cls), __l10nStyle({ width: w, height: h })).id(`e-${e.dir}-${e.r}-${e.c}`).button(label, {
-    disabled: v !== 0, content: () => undefined,
+    disabled: v !== 0 || !!game!.replay, content: () => undefined,
   });
   if (hit && playable) onPick(e);
 }
@@ -350,6 +440,11 @@ function pauseDialog(L: Layout): void {
       button({ id: "btn-pause-settings", text: T("Settings"), act: () => showScreen("settings") }, bw);
       button({ id: "btn-pause-help", text: T("Help"), act: () => showScreen("help") }, bw);
       button({ id: "btn-leave", text: T("Leave sheet"), style: ["btn", "btn-ghost"], act: leaveSheet }, bw);
+      if (game?.online && !game.online.view.forfeited.includes(game.online.seat)) {
+        button({ id: "btn-forfeit", text: T("Forfeit match"), style: ["btn", "btn-ghost"], act: () => {
+          if (online.resign()) resumeGame();
+        } }, bw);
+      }
     }, { spacing: 10, width: bw });
   }, { style: "panel", width: w, spacing: 16, align: "center" });
   remember("pause", r, L.sc);
@@ -361,7 +456,8 @@ function backdrop(L: Layout): void {
 // ------------------------------------------------------------------ dialog screens
 const SCREEN_TITLES: Record<string, string> = {
   title: "Boxes & Lines", practice: "Practice", journey: "Journey", challenge: "Challenge", learn: "Learn",
-  settings: "Settings", help: "Help", profile: "Profile", scores: "Scores", results: "Results",
+  settings: "Settings", help: "Help", profile: "Profile", scores: "Scores", replays: "Replays",
+  puzzles: "Endgame puzzles", rooms: "Friend rooms", points: "Online points", results: "Results",
 };
 function screen(L: Layout): void {
   const name = app.screen!;
@@ -401,6 +497,10 @@ function buildScreen(name: string, w: number, L: Layout): void {
     case "help": helpScreen(w); break;
     case "profile": profileScreen(w); break;
     case "scores": scoresScreen(w); break;
+    case "replays": replaysScreen(w); break;
+    case "puzzles": puzzleScreen(w); break;
+    case "rooms": roomsScreen(w); break;
+    case "points": pointsScreen(w); break;
   }
 }
 function h3(text: string): void { ui.style(__l10nStyle("h3")).label(text); }
@@ -448,6 +548,8 @@ function titleCards(): { id: string; label: string; title: string; sub: string; 
   });
   cards.push({ id: "card-journey", title: T("Journey"), label: T("Journey"), sub: T("{n} ★ earned", { n: totalStars() }), act: () => showScreen("journey") });
   cards.push({ id: "card-practice", title: T("Practice"), label: T("Practice"), sub: T("Unranked, undo allowed"), act: () => showScreen("practice") });
+  cards.push({ id: "card-puzzles", title: T("Endgame puzzles"), label: T("Endgame puzzles"), sub: T("Daily puzzle"), act: () => showScreen("puzzles") });
+  cards.push({ id: "card-rooms", title: T("Friend rooms"), label: T("Friend rooms"), sub: "", act: showRooms });
   cards.push({ id: "card-challenge", title: T("Challenge"), label: T("Challenge"), sub: T("Constrained goals"), act: () => showScreen("challenge") });
   cards.push({ id: "card-learn", title: T("Learn"), label: T("Learn"), sub: T("Five short lessons"), act: () => showScreen("learn") });
   return cards;
@@ -467,6 +569,7 @@ function titleScreen(w: number, L: Layout): void {
     { id: "link-settings", text: T("Settings"), style: ["btn", "btn-ghost"], act: () => showScreen("settings") },
     { id: "link-help", text: T("Help"), style: ["btn", "btn-ghost"], act: () => showScreen("help") },
     { id: "link-profile", text: T("Profile"), style: ["btn", "btn-ghost"], act: () => showScreen("profile") },
+    { id: "link-replays", text: T("Replays"), style: ["btn", "btn-ghost"], act: () => showScreen("replays") },
   ], w);
   const account: Btn[] = [];
   const link = platform.inviteLink();
@@ -489,10 +592,11 @@ function practiceScreen(w: number): void {
     act: () => { app.practicePreset = i; },
   })), w, "start", 8);
   h3(T("Rival"));
-  flow("seg-ai", Content.AI_LEVELS.map((lv) => ({
-    id: `ai-${lv}`, text: Content.AI_NAMES[lv] + " · " + T(lv), style: ["seg-btn"], selected: app.practiceAi === lv,
-    act: () => { app.practiceAi = lv; },
-  })), w, "start", 8);
+  const rivals = Content.PRACTICE_AI;
+  const selected = Math.max(0, rivals.findIndex(({ id }) => id === app.practiceAi));
+  const index = ui.style(__l10nStyle({ width: w })).id("practice-rival").select(T("Rival"), selected,
+    rivals.map(({ id, label }, i) => `${i + 1}. ${Content.AI_NAMES[id]} · ${T(label)}`));
+  app.practiceAi = rivals[index]?.id ?? app.practiceAi;
   para(T("Practice is unranked: undo is allowed, ratings are untouched. Expect 2–8 minutes."), w, "dim", "practice-note");
   button({ id: "btn-start", text: T("Start sheet"), style: ["btn", "btn-primary", "btn-big"], act: startPractice }, Math.min(w, buttonWidth(T("Start sheet"), ["btn", "btn-primary", "btn-big"])));
 }
@@ -571,11 +675,11 @@ function learnScreen(w: number): void {
 function resultsScreen(w: number, L: Layout): void {
   const r = app.results;
   if (!r) { goTitle(); return; }
-  if (r.won && !r.lesson) art(winArt, Math.min(w, L.shortLand ? 140 : 220), 1, 1);
+  if (r.won && !r.lesson && !r.puzzle) art(winArt, Math.min(w, L.shortLand ? 140 : 220), 1, 1);
   ui.style(__l10nStyle(r.won ? "result-win" : "result-lose")).id("result-headline").heading(T(r.headline));
   para(r.sub(), w, "dim", "result-sub");
   if (r.stars != null) ui.style(__l10nStyle("result-stars")).id("result-stars").label(starsText(r.stars), { tooltip: T("{n} of 3 stars", { n: r.stars }) });
-  if (!r.lesson) {
+  if (!r.lesson && !r.puzzle) {
     ui.style(__l10nStyle("bd-caption")).label(T("Score breakdown"));
     ui.grid("breakdown", () => {
       for (const c of r.breakdown.components) {
@@ -596,10 +700,138 @@ function resultsScreen(w: number, L: Layout): void {
     const lb = r.lb;
     para(r.posting || !lb ? T("starhermit.leaderboardPosting") : !lb.posted ? T("starhermit.leaderboardNotPosted") : lb.rank ? T("starhermit.leaderboardRank", { rank: lb.rank }) : T("starhermit.leaderboardPosted"), w, "dim", "results-lb");
   }
-  const row: Btn[] = [{ id: "btn-retry", text: "↻ " + T("Retry"), style: ["btn", "btn-primary"], act: retry }];
-  if (r.canNext) row.push({ id: "btn-next", text: T("Next") + " →", act: nextSheet });
-  row.push({ id: "btn-title", text: T("Title"), style: ["btn", "btn-ghost"], act: goTitle });
+  const row: Btn[] = [];
+  if (r.canRetry !== false) row.push({ id: "btn-retry", text: "↻ " + T("Retry"), style: r.puzzle && r.canNext ? ["btn"] : ["btn", "btn-primary"], act: retry });
+  if (r.canNext) row.push({ id: "btn-next", text: T("Next") + " →", style: r.puzzle ? ["btn", "btn-primary"] : ["btn"], act: nextSheet });
+  if (r.replay) row.push({ id: "btn-watch-replay", text: T("Watch replay"), act: () => openReplay(r.replay!) });
+  if (r.puzzle) row.push({ id: "btn-puzzles", text: T("Endgame puzzles"), style: ["btn", "btn-ghost"], act: leaveEndgame });
+  else if (r.online) row.push({ id: "btn-rooms", text: T("Friend rooms"), style: ["btn", "btn-ghost"], act: showRooms });
+  else row.push({ id: "btn-title", text: T("Title"), style: ["btn", "btn-ghost"], act: goTitle });
   flow("results-row", row, w);
+}
+
+function puzzleScreen(w: number): void {
+  const today = utcDate();
+  const { dailyPuzzles, puzzlesSolved } = platform.progress();
+  const daily = dailyPuzzles[today];
+  const used = daily?.attempts.length ?? 0;
+  button({ id: "daily-puzzle", text: T("Daily puzzle"), style: ["btn", "btn-primary"],
+    disabled: daily?.solved || used >= DAILY_ATTEMPTS, act: () => startDailyPuzzle(today) });
+  const tries = Math.max(0, DAILY_ATTEMPTS - used);
+  const status = daily?.solved ? T("Puzzle solved") : T("Tries left: {n}", { n: tries });
+  para(status + " · " + T("Daily puzzle streak: {n}", { n: dailyPuzzleStreak(dailyPuzzles, today) }), w, "dim", "daily-puzzle-status");
+
+  h3(T("Lines remaining"));
+  flow("puzzle-bands", ["3–5", "6–7", "8–10"].map((range, band) => ({
+    id: `puzzle-band-${band}`, text: range, style: ["seg-btn"], selected: app.puzzleBand === band,
+    act: () => { app.puzzleBand = band; app.puzzlePage = 0; },
+  })), w);
+  const first = app.puzzleBand * BAND_SIZE + app.puzzlePage * PUZZLES_PER_PAGE;
+  const withinBand = Math.min(BAND_SIZE - app.puzzlePage * PUZZLES_PER_PAGE, PUZZLES_PER_PAGE);
+  flow("puzzle-pages", [
+    { id: "prev-puzzle-page", text: T("Previous page"), disabled: app.puzzlePage === 0, act: () => { app.puzzlePage--; } },
+    { id: "next-puzzle-page", text: T("Next page"), disabled: (app.puzzlePage + 1) * PUZZLES_PER_PAGE >= BAND_SIZE, act: () => { app.puzzlePage++; } },
+  ], w);
+  para(T("Puzzles {first}–{last}", { first: first + 1, last: first + withinBand }), w, "dim", "puzzle-page");
+  const cards = Array.from({ length: withinBand }, (_, offset) => {
+    const index = first + offset;
+    const cfg = endgameConfig(index)!;
+    const label = T("Puzzle {n}", { n: index + 1 });
+    const goal = puzzleGoal(cfg);
+    return { id: `puzzle-${index + 1}`, label: label + " · " + goal,
+      title: label + (puzzlesSolved[cfg.id] ? " ✓" : ""), sub: goal, act: () => startEndgame(index) };
+  });
+  cardGrid("puzzle-grid", cards, w, 168);
+}
+
+function replaysScreen(w: number): void {
+  const entries = Store.loadReplays();
+  if (!entries.length) { para(T("No finished sheets yet."), w, "dim"); return; }
+  ui.column("replay-list", () => {
+    entries.forEach((entry, index) => {
+      const { cfg, result } = entry.envelope;
+      const name = levelName(cfg);
+      const date = new Date(entry.at).toLocaleDateString();
+      levelRow(`replay-${index}`, name + " · " + date, { name, stars: "", meta: date, goal: result.scores.join(" – ") },
+        w, ["level-row"], false, () => openReplay(entry));
+    });
+  }, { width: w, spacing: 8 });
+}
+
+function roomsScreen(w: number): void {
+  const lobby = online.lobby;
+  button({ id: "online-points", text: T("Online points"), act: () => { showScreen("points"); void online.loadPoints(); } });
+  if (!platform.signedIn()) {
+    button({ id: "live-sign-in", text: T("starhermit.signIn"), style: ["btn", "btn-primary"], act: () => {
+      void requestSignIn().then((signedIn) => { if (signedIn && app.screen === "rooms") showRooms(); }).catch(() => {});
+    } });
+    return;
+  }
+  const status = lobby.status;
+  if (status) para(T(status), w, "dim", "room-status");
+  const personal = lobby.record;
+  const current = personal?.standing.id === platform.userId() && personal.month === online.utcMonth() ? personal.standing : null;
+  const rank = lobby.rating == null ? "" : T("Rating {n}", { n: lobby.rating }) + " · ";
+  para(rank + T("Season rank: {rank}", { rank: T(online.rankName(current?.season ?? 1200)) }), w, "dim", "online-rating");
+  if (status === "Connecting to the sheet…" || status === "Reconnecting…") return;
+
+  const room = lobby.room;
+  if (room) {
+    const participants = room.participants;
+    const isHost = room.hostUserId === platform.userId();
+    if (room.joinCode) {
+      const code = room.joinCode;
+      para(T("Room code: {code}", { code }), w, "hud-title", "room-code");
+      button({ id: "copy-room-code", text: T("Copy code"), act: () => {
+        try { clipboard.writeText(code); toast(T("Room code copied.")); } catch { toast(code); }
+      } });
+    }
+    para(T("{n} of {total} players", { n: participants.length, total: room.seatsPerTeam }), w, "dim", "room-count");
+    para(participants.map((entry) => entry.displayName).join(" · "), w, undefined, "room-roster");
+    const actions: Btn[] = [{ id: "leave-room", text: T("Leave room"), disabled: lobby.busy, act: online.leaveRoom }];
+    if (isHost) actions.unshift({ id: "start-room", text: T("Start sheet"), style: ["btn", "btn-primary"], disabled: lobby.busy || participants.length !== room.seatsPerTeam, act: online.launchRoom });
+    else para(T("Waiting for the host…"), w, "dim");
+    flow("room-actions", actions, w);
+    return;
+  }
+
+  h3(T("Room seats"));
+  flow("room-seats", [2, 3, 4].map((count) => ({
+    id: `room-seats-${count}`, text: String(count), style: ["seg-btn"], selected: lobby.seats === count,
+    act: () => { lobby.seats = count; },
+  })), w);
+  h3(T("Sheet size"));
+  flow("room-size", online.SHEETS.map((size, index) => ({
+    id: `room-size-${size.key}`, text: size.label, style: ["seg-btn"], selected: lobby.size === index,
+    act: () => { lobby.size = index; },
+  })), w);
+  button({ id: "create-room", text: T("Create room"), style: ["btn", "btn-primary"], disabled: lobby.busy, act: online.createRoom });
+  h3(T("Join by code"));
+  lobby.code = ui.textField("join-code", lobby.code, { maxChars: 20, width: Math.min(220, w) });
+  if (ui.submitted("join-code")) online.joinRoom();
+  button({ id: "join-room", text: T("Join room"), disabled: lobby.busy || !lobby.code.trim(), act: online.joinRoom });
+  for (const match of lobby.games) {
+    button({ id: `resume-online-${match.sessionId}`, text: T("Resume live sheet") + " · " + match.players.map((p) => p.username).join(", "),
+      act: () => online.reconnectSheet(match.sessionId) }, w);
+  }
+}
+
+function pointsScreen(w: number): void {
+  const lobby = online.lobby;
+  flow("points-tabs", [
+    { id: "tab-weekly", text: T("Weekly points"), selected: lobby.board === "weekly", style: ["seg-btn"], act: () => { lobby.board = "weekly"; } },
+    { id: "tab-all-time", text: T("All-time points"), selected: lobby.board === "allTime", style: ["seg-btn"], act: () => { lobby.board = "allTime"; } },
+  ], w);
+  const rows = lobby[lobby.board];
+  if (!rows.length) { para(T("Finish a live sheet to earn points."), w, "dim"); return; }
+  ui.grid("online-points-table", () => {
+    for (const row of rows) {
+      const style = row.userId === platform.userId() ? "bd-you" : "bd-td";
+      ui.style(__l10nStyle(style)).label(String(row.rank));
+      para(row.displayName, w - 108, style);
+      ui.style(__l10nStyle(style)).label(String(row.score));
+    }
+  }, { columns: ["auto", { fr: 1 }, "auto"], gap: 0, width: w, rowStyle: "bd-row" });
 }
 
 // ------------------------------------------------------------------ settings, help, profile, scores
