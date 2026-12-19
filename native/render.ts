@@ -263,6 +263,7 @@ function clearGroup(gr: Group): void {
     ch.traverse((o: Object3D) => {
       if (o.userData.ownGeo && o instanceof Mesh) o.geometry.dispose();
       if (o.userData.ownMat && o instanceof Mesh) o.material.dispose();
+      if (o instanceof InstancedMesh) o.dispose();
     });
   }
 }
