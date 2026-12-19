@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:00:58.234727+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T09:21:55.062052+00:00",
+    "coverArtUpdatedAt": "2026-12-19T18:15:27.019813+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T09:21:55.035319+00:00",
+      "deployedAt": "2026-12-19T18:15:25.499356+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.62.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Connect dots, close boxes, and claim more of the board than your rivals in a classic strategy game.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T09:21:55.181Z",
-  "sourceCommit": "1588cc50675882a6ce53fd8f1007aef8d250d059",
-  "bytesReceived": 3562130,
-  "archiveSha256": "60cef8a00ced22a37833091606c88a57b8f5d2625627978b4256874fce6f2967",
+  "publishedAt": "2026-12-19T18:15:27.273Z",
+  "sourceCommit": "b33f5d256aa4119bc0769cf2f46de5a1cebfba17",
+  "bytesReceived": 3562160,
+  "archiveSha256": "162d943dbb15c091c9ed278707456c5b57fb68d26b1069e10f42653892c90d19",
   "indexSha256": "c27f7d9b605923f888a9deb12f4e420ef1335dd0dd44f467a8ba7468191ab350",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3562130,
+    "bytesReceived": 3562160,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.62.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
